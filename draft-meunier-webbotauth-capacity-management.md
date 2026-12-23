@@ -1080,16 +1080,16 @@ Unlinkable Credentials do not hide addresses, cookies, content, or timing.
 A forwarding provider that knows the Client can disclose its requests to the
 origin. This deployment does not prevent that collusion.
 
-Omitting the platform signature ({{mole-signed}}) hides the platform only as far
-as the rest of the request does. If a platform is the only accepted Anchor, a
-valid proof identifies it, so the Anchor Set needs to hold several platforms.
-Source addresses, `User-Agent`, and other fields can also reveal the platform.
-
 Credential keys, contexts, and public amounts partition the anonymity set.
 They should follow coarse policies shared by many Clients. Per-Client values
 or repeated balance probes can make presentations distinguishable. The
 privacy requirements of {{MOLE-PROTOCOLS}} apply to allocation, spending,
 and refund policy. A platform signature further narrows the observable set.
+
+Omitting the platform signature ({{mole-signed}}) hides the platform only as far
+as the rest of the request does. If a platform is the only accepted Anchor, a
+valid proof identifies it, so the Anchor Set needs to hold several platforms.
+Source addresses, `User-Agent`, and other fields can also reveal the platform.
 
 A Moderator can end a credential chain without identifying its holder. Clients
 therefore rely on it to apply the advertised policy. Withholding refunds can
