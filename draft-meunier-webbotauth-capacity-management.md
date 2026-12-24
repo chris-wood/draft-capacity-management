@@ -171,9 +171,8 @@ these, and origins moderate capacity based on those budgets. Traffic is similarl
 attributed to platforms through Web Bot Auth signatures. Composing these two
 technologies balances the needs of all parties: origins can establish policies on
 a per-platform and then per-client basis within that platform, choosing the
-granularity of client using their anchor set. Platform attribution is optional.
-A client can also sign a request with MOLE alone, which bounds its consumption
-without a platform signature ({{mole-wba}}).
+granularity of client using their anchor set. MOLE can be used together with a
+platform signature or alone ({{mole-wba}}).
 
 Avoiding unnecessary disclosure supports the end-user interests discussed in
 {{INTERNET-FOR-END-USER}}. For these capacity decisions, the origin need not
@@ -636,8 +635,8 @@ origin can ask for either or both. Two choices are independent:
   signer.
 
 {{mole-wba-options}} summarizes the resulting options. Which one fits depends on
-what the origin needs to decide, and no option is preferred in general. An
-origin can accept several of them at once.
+what the origin needs to decide. This document allows all of them and does not
+prefer one over another. An origin can accept several of them at once.
 
 | Evidence                       | What the origin learns                                             | Limit it can apply                    | Platform disclosed |
 |:-------------------------------|:-------------------------------------------------------------------|:--------------------------------------|:-------------------|
@@ -706,10 +705,10 @@ Credential:
   Moderator's Update before it can spend again. Concurrent requests need
   separate Credentials, as described in {{composing-scopes}}.
 
-This option suits a public resource whose origin needs to bound consumption but
-does not need to know which platform is responsible. The origin gives up the
-aggregate limit on P, and has no platform to contact about abuse. The rest of
-the request can still reveal the platform; see {{correlation}}.
+This option suits an origin that needs to bound consumption but does not need to
+know which platform is responsible. Without a platform signature, the origin
+cannot apply an aggregate limit to P or hold P responsible for the request. The
+rest of the request can still reveal the platform; see {{correlation}}.
 
 A MOLE-signed request is not a Web Bot Auth signature as currently specified.
 {{WBA-HTTPSIG}} requires each signer to identify itself with `Signature-Agent`
@@ -717,6 +716,10 @@ and a key thumbprint, and places anonymous authentication out of scope. A
 separate profile and `tag` value are needed.
 
 ### Binding MOLE to a platform signature {#mole-binding}
+
+This option suits an origin that needs to know which platform is responsible,
+for example to apply an aggregate limit to P as well as a limit to each Client.
+The platform signature discloses P to the origin.
 
 When a platform also signs, sending both pieces of evidence on one request does
 not by itself connect them. Two directions matter:
@@ -828,9 +831,8 @@ options apart:
 - In the challenge flow, a challenge for an unsigned request commits to the
   absence of a signer, so the resulting receipt cannot be used under one later.
 
-The origin should ask for a platform signature only when its decision depends on
-the platform ({{principles}}). A Client can decline to name one, and is then
-served under whatever policy applies to MOLE alone.
+Which options to accept, and what access each one receives, is the origin's
+policy. Which of the accepted options to use is the Client's choice.
 
 [[OPEN ISSUE: MOLE-signed requests need the following, which the MOLE documents
 do not define yet: how the challenge digest is computed from a request,
