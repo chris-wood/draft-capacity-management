@@ -30,6 +30,10 @@ author:
     fullname: Christopher A. Wood
     organization: Cloudflare
     email: caw@heapingbits.net
+ -
+    fullname: Samuel Schlesinger
+    organization: Google LLC
+    email: sgschlesinger@gmail.com
 
 normative:
 
@@ -58,6 +62,18 @@ informative:
   MOLE-ARCH: I-D.draft-jms-mole-architecture
   MOLE-PROTOCOLS: I-D.draft-jms-mole-protocols
   MOLE-HTTP: I-D.draft-jms-mole-http-transport
+  MOLE-MODERATOR:
+    title: "The MOLE Moderator Protocol"
+    target: "https://moderation-of-unlinkable-endorsements.github.io/internet-drafts/draft-authors-mole-moderator-protocol.html"
+  MOLE-ENDORSEMENT:
+    title: "The MOLE Endorsement Protocol"
+    target: "https://moderation-of-unlinkable-endorsements.github.io/internet-drafts/draft-authors-mole-anchor-protocol.html"
+  VOLE-ACT:
+    title: "VOLE-ACT"
+    target: "https://moderation-of-unlinkable-endorsements.github.io/internet-drafts/draft-authors-mole-vole-act.html"
+  MOLE-WBA-PROOF:
+    title: "Binding a MOLE spend to the sender of a request, in Lean"
+    target: "https://github.com/chris-wood/mole-formal-analysis/tree/30cdd2030710cd89bb8d90645de03f6b9d445839/lean/MoleGames/Requester"
   OAUTH-XAA: I-D.draft-ietf-oauth-identity-assertion-authz-grant
   WAG: I-D.draft-carleton-workload-authz-grant
   POPPY:
@@ -155,7 +171,8 @@ these, and origins moderate capacity based on those budgets. Traffic is similarl
 attributed to platforms through Web Bot Auth signatures. Composing these two
 technologies balances the needs of all parties: origins can establish policies on
 a per-platform and then per-client basis within that platform, choosing the
-granularity of client using their anchor set.
+granularity of client using their anchor set. MOLE can be used together with a
+platform signature or alone ({{mole-wba}}).
 
 Avoiding unnecessary disclosure supports the end-user interests discussed in
 {{INTERNET-FOR-END-USER}}. For these capacity decisions, the origin need not
@@ -605,6 +622,319 @@ retried request.
 
 [[OPEN ISSUE: composing multiple authorization protocols on the same request is currently _not_ possible; see https://github.com/Moderation-of-unLinkable-Endorsements/internet-drafts/issues/186]]
 
+## MOLE with and without a platform signature {#mole-wba}
+
+A platform signature and a MOLE presentation answer different questions, so an
+origin can ask for either or both. This document describes two options:
+
+- MOLE alone: the Client's MOLE proof is the only evidence on the request
+  ({{mole-signed}}).
+- MOLE with Web Bot Auth: a platform also signs, and the two are bound together,
+  so that neither can be moved to another request or another signer
+  ({{mole-binding}}).
+
+In both options, the Client can send its proof with the request, so that the
+request is signed and presented in one step. Or it can answer a challenge first,
+as in {{flow1}}, and then deliver a Receipt from the Moderator.
+
+{{mole-wba-options}} summarizes the options. Which one fits depends on what the
+origin needs to decide. This document allows all of them and does not prefer one
+over another. An origin can accept several of them at once.
+
+| Evidence                     | What the origin learns                                      | Limit it can apply                     | Platform disclosed |
+|:-----------------------------|:------------------------------------------------------------|:---------------------------------------|:-------------------|
+| Endorsement on the request   | An accepted Anchor endorsed the Client                      | Number of uses per Endorsement         | No                 |
+| Credential on the request    | The Client can pay `s` credits                              | Client budget, with refunds and bans   | No                 |
+| Receipt for a challenge      | The Client paid `s` credits to open a session               | Client budget, with refunds and bans   | No                 |
+| Any of these, with WBA(P)    | The above, and that P signed the same request               | The above, and an aggregate limit on P | Yes                |
+{: #mole-wba-options title="Combining MOLE evidence with a platform signature"}
+
+### Presentation binding for HTTP requests {#pace-binding}
+
+Every MOLE presentation carries a presentation binding, which is a 32-byte value
+that the proof covers {{MOLE-MODERATOR}}. MOLE does not say what the value
+stands for. It leaves that to the application. This section defines the value
+for HTTP requests. Both options use it, and differ only in whether it names a
+platform.
+
+The Client and the origin each compute:
+
+~~~
+presentation_binding = SHA-256(
+    "PACE-HTTP-Request-v1" || 0x00 || signature_base)
+~~~
+
+Here `signature_base` is the signature base that {{Section 2.5 of HTTPSIG}}
+defines for the Client's signature, and the label is fixed ASCII bytes. The
+signature base ends with the signature parameters, so the presentation binding
+covers them too. It does not include the MOLE proof.
+
+The request that the value covers depends on how the Client presents:
+
+- If the proof is sent with a request, it is that request.
+- If the Client answers a challenge first, it is the request that delivers the
+  Receipt to the origin. The Client knows its target from the challenge.
+
+The Client covers at least:
+
+- `@method` and `@target-uri`.
+- `Content-Digest` {{DIGEST}}, if the request has content. The origin checks it
+  against the content that it received. A request that delivers a Receipt is an
+  exception, because the Receipt does not exist yet when the Client computes the
+  value. The Moderator authenticates the Receipt instead, and the origin does
+  not act on any other content in that request.
+- Any other field that the origin's decision depends on, such as
+  `Authorization`.
+- The `Signature-Agent` member of the platform, if the Client binds its proof to
+  a platform signature ({{mole-binding}}).
+
+The signature parameters include `created`, `expires`, `keyid`, `tag`, and
+`nonce`. The `keyid` identifies the Moderator key and context that the proof is
+made under, not the Client. The `nonce` contains at least 128 random bits that
+the Client generates for this request. The origin sees it, but does not pass it
+to the Moderator. Without it, a separate Moderator could hash requests for
+well-known pages and find out which one the Client asked for.
+
+The origin rejects a request that does not cover these components or lacks one
+of these parameters. It computes the presentation binding from the request
+itself, and compares it with the value that the Moderator verified. For a
+Receipt, that is the value that the Receipt authenticates.
+
+{{MOLE-MODERATOR}} defines how the presentation binding enters a proof. For a
+Credential, the proof covers it together with the spend context of the
+challenge, if there was one. For an Endorsement, the proof covers it together
+with the redemption context, which stays the same across requests so that the
+limit on uses holds.
+
+### MOLE alone {#mole-signed}
+
+In this option, the presentation binding covers the request and names no
+platform. When the proof is sent with the request, it does the work of a
+signature on it. Unlike other signatures, it involves no Client key that could
+link two requests. A Client that knows the origin's spending terms in advance
+can sign the request and present its Credential in the same message, without
+waiting for a challenge.
+
+With HTTP Message Signatures {{HTTPSIG}}, this works as follows:
+
+1. The Client selects the request components to cover and computes the
+   presentation binding over them, as described in {{pace-binding}}.
+2. The Client creates the MOLE proof with this presentation binding, and sends
+   the proof as the signature value.
+3. The origin computes the presentation binding from the request it received,
+   and checks the covered components and expiry time.
+4. The Moderator verifies the proof against the origin's presentation binding
+   and the spending terms, and atomically records its nullifier. A proof whose
+   nullifier is already recorded is rejected, so a copied request is not
+   accepted twice.
+5. For a Credential, the Client obtains the Update once the refund is decided.
+
+If the origin and Moderator are separate, the origin can forward the proof and
+the presentation binding in step 4 without revealing the request. A signed
+request looks like the following, where `c` is the label of the Client's
+signature:
+
+~~~
+GET /public/data HTTP/1.1
+Host: origin.example
+Signature-Input: c=("@method" "@target-uri") \
+  ;created=1794800000;expires=1794800300;nonce="<random>" \
+  ;keyid="<moderator-key-and-context>";tag="<mole-tag>"
+Signature: c=:<mole-proof>:
+~~~
+{: #fig-mole-signed title="A request signed with MOLE alone"}
+
+Since the proof is not in the `Authorization` field, the request can also carry
+an access token there, and the Client can cover it.
+
+Either MOLE object can sign:
+
+Endorsement:
+: The Client proves that an accepted Anchor endorsed it. The Moderator's
+  presentation limit bounds how often each Endorsement can be used in one
+  redemption context. There is no balance. The origin can reject a request, but
+  it has nothing to refund and no credential chain to end. Requests do not wait
+  for each other.
+
+Credential:
+: The Client spends `s` credits, so one proof both signs the request and shows
+  that the Client has budget for it. Where the Moderator requires an Endorsement
+  to issue a Credential, the spend implies one. Refunds, bans, and expiry work
+  as in {{scenarios}}. A spend uses up the Credential, and the Client needs the
+  Moderator's Update before it can spend again. Concurrent requests need
+  separate Credentials, as described in {{composing-scopes}}.
+
+If the Client answers a challenge first, the presentation binding covers the
+request that will deliver the Receipt. The Receipt is then accepted only on that
+request. If the origin opens a session in response, the binding covers opening
+the session, and not later requests in it.
+
+This option suits an origin that needs to bound consumption but does not need to
+know which platform is responsible. Without a platform signature, the origin
+cannot apply an aggregate limit to P or hold P responsible for the request. The
+rest of the request can still reveal the platform; see {{correlation}}.
+
+A MOLE-signed request is not a Web Bot Auth signature as currently specified.
+{{WBA-HTTPSIG}} requires each signer to identify itself with `Signature-Agent`
+and a key thumbprint, and places anonymous authentication out of scope. A
+separate profile and `tag` value are needed.
+
+### MOLE bound to a platform signature {#mole-binding}
+
+This option suits an origin that needs to know which platform is responsible,
+for example to apply an aggregate limit to P as well as a limit to each Client.
+The platform signature discloses P to the origin.
+
+Sending both pieces of evidence on one request does not by itself connect them.
+Two directions matter:
+
+- The platform signature covers the MOLE evidence. This attributes the pairing
+  to P. An attacker cannot swap in different MOLE evidence and keep P's
+  signature. It can still remove P's signature, and send the MOLE evidence alone
+  or under its own signature.
+- The MOLE evidence covers the platform. It then verifies only together with a
+  signature from P, so removing or replacing P's signature makes the request
+  fail.
+
+An origin that relies on both limits needs both directions. Otherwise a budget
+presented through one platform can be spent under another, and evidence sent
+through a platform can be passed off as evidence sent without one.
+
+In this option, the presentation binding covers the request and names the
+platform. The Client does this by covering the `Signature-Agent` member that
+names P. The Client therefore needs to know that value before it presents. The
+member identifies P and not the Client.
+
+If the proof is sent with the request, P then covers the Client's signature
+along with everything the Client covered, as {{WBA-HTTPSIG}} requires when one
+signature covers another:
+
+~~~
+GET /public/data HTTP/1.1
+Host: origin.example
+Signature-Agent: p="https://platform.example/keys"
+Signature-Input: \
+  c=("@method" "@target-uri" "signature-agent";key="p") \
+    ;created=1794800000;expires=1794800300;nonce="<random>" \
+    ;keyid="<moderator-key-and-context>";tag="<mole-tag>", \
+  p=("@method" "@target-uri" "signature-agent";key="p" \
+    "signature";key="c" "signature-input";key="c") \
+    ;created=1794800000;expires=1794800300 \
+    ;keyid="<key-thumbprint>";tag="web-bot-auth"
+Signature: c=:<mole-proof>:, p=:<signature-bytes>:
+~~~
+{: #fig-mole-bound title="A request signed with MOLE and bound to a platform signature"}
+
+The origin verifies both signatures, and checks that the platform signature
+verifies with a key published by the `Signature-Agent` that the Client covered.
+{{fig-mole-signed}} and {{fig-mole-bound}} differ only in whether the Client
+names a platform and the platform signs, so a Client can support both with one
+mechanism.
+
+If the Client answers a challenge first, it names P in the request that will
+deliver the Receipt. P's signature on that request covers the content that
+carries the Receipt, using `Content-Digest` {{DIGEST}}. {{fig-binding}} shows
+the exchange.
+
+~~~aasvg
++----------+    +------------+     +----------+     +-----------+
+| Client C |    | Platform P |     |  Origin  |     | Moderator |
++----+-----+    +-----+------+     +----+-----+     +-----+-----+
+     | request        |                 |                 |
+     +--------------->+ + WBA(P)        |                 |
+     |                +---------------->+                 |
+     | challenge      |                 |                 |
+     +<---------------+<----------------+                 |
+     |                |                 |                 |
+     | MOLE(C), bound to the request    |                 |
+     | that delivers the Receipt via P  |                 |
+     +--------------------------------------------------->+
+     | Receipt covering the binding     |                 |
+     +<---------------------------------------------------+
+     |                |                 |                 |
+     | Receipt        |                 |                 |
+     +--------------->+ + WBA(P)        |                 |
+     |                | covering the    |                 |
+     |                | Receipt         |                 |
+     |                +---------------->+                 |
+     |                |                 | recompute the   |
+     |                |                 | binding, check  |
+     |                |                 | that P signed   |
+     |                |                 |                 |
+~~~
+{: #fig-binding title="Binding a Receipt to the platform that delivers it"}
+
+The Receipt then counts only under P's signature. This does not show that P is
+also the platform whose request was challenged. An origin that needs this can
+use the sender binding of {{MOLE-MODERATOR}} as well, and accept the Receipt
+only from the signer whose request it challenged. It can do this in one of two
+ways:
+
+- It stores which key signed the request that it challenged.
+- It puts a salted commitment to that key in the spend context. In this case,
+  every spend context that it issues contains a commitment, including for a
+  request without a platform signature. The salt keeps a separate Moderator from
+  learning which platform is involved.
+
+The sender binding has a machine-checked analysis {{MOLE-WBA-PROOF}}. Assuming
+that Receipts and platform signatures cannot be forged, and that the hashes
+behind the commitment and `Content-Digest` are collision resistant, a Receipt is
+accepted only under the platform key that was challenged, and only if that key
+signed the Receipt. The first of these holds even if the Moderator does not
+follow the protocol. With commitments, this requires that the Moderator cannot
+compute the salt. The analysis does not cover the presentation binding, or later
+requests in a session that the Receipt opens. For a Receipt, the presentation
+binding relies on the Moderator, because the origin compares its own value with
+the one that the Moderator authenticates.
+
+Neither binding shows that the Client belongs to P. A Client of P can ask
+someone else to pay, and P can do so as well. An origin that needs budgets
+allocated by P can accept P as the only Anchor for that traffic. This reveals
+nothing new when WBA(P) is already present.
+
+### Accepting several options {#mole-wba-policy}
+
+An origin can serve requests with MOLE alone at one level of access, and
+requests that also carry a platform signature at another. It then needs to keep
+the options apart. The presentation binding shows which one the Client chose:
+
+- If it names a platform, the MOLE evidence counts only when a valid signature
+  from that platform is present. It is not accepted as MOLE evidence alone.
+- If it names no platform, the MOLE evidence is not treated as bound to P, even
+  if the request also carries WBA(P). The request still counts toward P's
+  aggregate limit.
+
+An origin that uses the sender binding with commitments also puts one in the
+spend context when it challenges a request without a platform signature.
+Otherwise, a separate Moderator learns which requests a platform signed. If the
+origin accepted a spend context without a commitment, a Moderator that shares
+the origin's key could also remove the commitment, so that the Receipt is no
+longer tied to P. An origin that stores the signer instead does so for all
+requests.
+
+Which options to accept, and what access each one receives, is the origin's
+policy. Which of the accepted options to use is the Client's choice.
+
+[[OPEN ISSUE: the MOLE documents do not define the following yet: how a Client
+learns the spending terms without a challenge, and what then authenticates them
+to the Moderator; how the origin submits a proof that arrived on a request to
+the Moderator; the redemption context and limit for Endorsements that sign
+requests rather than obtain a Credential; and a stated security property that a
+proof with one presentation binding cannot be turned into a proof with another.
+The presentation binding itself is proposed text in {{MOLE-MODERATOR}}.]]
+
+[[OPEN ISSUE: this document needs to define the HTTP signature algorithm and
+`tag` names, how a request conveys the spend and the spend context, and how a
+request that delivers a Receipt conveys the parameters of the Client's
+signature.]]
+
+[[OPEN ISSUE: post-quantum proofs are large. A VOLE-IHAT presentation is about
+12.5 KB for 64 Anchors ({{MOLE-ENDORSEMENT}}), and a VOLE-ACT spend is about 17
+KB ({{VOLE-ACT}}), before base64 encoding. HTTP servers commonly limit request
+fields to between 8 and 16 KB ({{MOLE-HTTP}}), and `GET` requests have no
+defined content. Sending the proof to a separate endpoint avoids the limit, but
+adds a round trip, and the proof then no longer signs the request it is for.]]
+
 # Moderating consumption {#processing-steps}
 
 Given mechanisms for establishing attribution, permission, and capacity,
@@ -817,7 +1147,12 @@ an intermediary from withholding or racing an identical request.
 A carrier signature should cover the MOLE presentation and the relevant
 request components. It attributes that pairing to the carrier. Protection
 against the carrier itself requires binding the Client's evidence to the
-operation. This document does not define the intermediary signing profile.
+operation. {{mole-wba}} describes how a Client's MOLE proof can cover the
+request, and how it can be bound to the carrier's signature in both directions.
+This document does not define the intermediary signing profile.
+
+Binding evidence to the carrier's key does not protect the Client from that
+carrier, which can still withhold a request or send its own.
 
 Sender-constrained access tokens limit reuse of stolen tokens, but DPoP does
 not protect the request body {{DPOP}}. Mutual TLS authenticates the connection
@@ -827,7 +1162,7 @@ For signed HTTP content, the verifier checks `Content-Digest` against the
 received content and verifies a signature covering it, together with the
 other components needed to bind the operation {{HTTPSIG}} {{DIGEST}}.
 
-## Correlation and policy
+## Correlation and policy {#correlation}
 
 Unlinkable Credentials do not hide addresses, cookies, content, or timing.
 A forwarding provider that knows the Client can disclose its requests to the
@@ -838,6 +1173,11 @@ They should follow coarse policies shared by many Clients. Per-Client values
 or repeated balance probes can make presentations distinguishable. The
 privacy requirements of {{MOLE-PROTOCOLS}} apply to allocation, spending,
 and refund policy. A platform signature further narrows the observable set.
+
+Omitting the platform signature ({{mole-signed}}) hides the platform only as far
+as the rest of the request does. If a platform is the only accepted Anchor, a
+valid proof identifies it, so the Anchor Set needs to hold several platforms.
+Source addresses, `User-Agent`, and other fields can also reveal the platform.
 
 A Moderator can end a credential chain without identifying its holder. Clients
 therefore rely on it to apply the advertised policy. Withholding refunds can
