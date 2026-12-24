@@ -72,8 +72,8 @@ informative:
     title: "VOLE-ACT"
     target: "https://moderation-of-unlinkable-endorsements.github.io/internet-drafts/draft-authors-mole-vole-act.html"
   MOLE-WBA-PROOF:
-    title: "Binding Web Bot Auth to MOLE, in Lean"
-    target: "https://github.com/chris-wood/mole-formal-analysis/tree/822ae7441468c62056bc3d8573f1bba8eeec6e4c/lean/MoleGames/WebBotAuth"
+    title: "Binding a MOLE spend to the sender of a request, in Lean"
+    target: "https://github.com/chris-wood/mole-formal-analysis/tree/30cdd2030710cd89bb8d90645de03f6b9d445839/lean/MoleGames/Requester"
   OAUTH-XAA: I-D.draft-ietf-oauth-identity-assertion-authz-grant
   WAG: I-D.draft-carleton-workload-authz-grant
   POPPY:
@@ -866,17 +866,26 @@ the exchange.
 
 The Receipt then counts only under P's signature. This does not show that P is
 also the platform whose request was challenged. An origin that needs this can
-use the sender binding of {{MOLE-MODERATOR}} as well. It remembers which key
-signed the request that it challenged, or puts a salted commitment to that key
-in the spend context, and accepts the Receipt only from the same signer. The
-salt keeps a separate Moderator from learning which platform is involved.
+use the sender binding of {{MOLE-MODERATOR}} as well, and accept the Receipt
+only from the signer whose request it challenged. It can do this in one of two
+ways:
+
+- It stores which key signed the request that it challenged.
+- It puts a salted commitment to that key in the spend context. In this case,
+  every spend context that it issues contains a commitment, including for a
+  request without a platform signature. The salt keeps a separate Moderator from
+  learning which platform is involved.
 
 The sender binding has a machine-checked analysis {{MOLE-WBA-PROOF}}. Assuming
 that Receipts and platform signatures cannot be forged, and that the hashes
 behind the commitment and `Content-Digest` are collision resistant, a Receipt is
 accepted only under the platform key that was challenged, and only if that key
-signed the Receipt. The analysis does not cover the presentation binding, or
-later requests in a session that the Receipt opens.
+signed the Receipt. The first of these holds even if the Moderator does not
+follow the protocol. With commitments, this requires that the Moderator cannot
+compute the salt. The analysis does not cover the presentation binding, or later
+requests in a session that the Receipt opens. For a Receipt, the presentation
+binding relies on the Moderator, because the origin compares its own value with
+the one that the Moderator authenticates.
 
 Neither binding shows that the Client belongs to P. A Client of P can ask
 someone else to pay, and P can do so as well. An origin that needs budgets
@@ -894,6 +903,14 @@ the options apart. The presentation binding shows which one the Client chose:
 - If it names no platform, the MOLE evidence is not treated as bound to P, even
   if the request also carries WBA(P). The request still counts toward P's
   aggregate limit.
+
+An origin that uses the sender binding with commitments also puts one in the
+spend context when it challenges a request without a platform signature.
+Otherwise, a separate Moderator learns which requests a platform signed. If the
+origin accepted a spend context without a commitment, a Moderator that shares
+the origin's key could also remove the commitment, so that the Receipt is no
+longer tied to P. An origin that stores the signer instead does so for all
+requests.
 
 Which options to accept, and what access each one receives, is the origin's
 policy. Which of the accepted options to use is the Client's choice.
