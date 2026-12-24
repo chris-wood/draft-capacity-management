@@ -648,45 +648,44 @@ prefer one over another. An origin can accept several of them at once.
 
 ### Signing a request with MOLE {#mole-signed}
 
-A MOLE proof takes a 32-byte challenge digest as input, and does not verify
-under a different one ({{MOLE-ENDORSEMENT}}, {{VOLE-ACT}}). If that digest is
-computed over a request, the proof does the work of a signature on it. Unlike
-other signatures, it involves no Client key that could link two requests. A
-Client that knows the origin's spending terms in advance can sign the request
+A MOLE proof can cover a presentation binding, which is a 32-byte value that the
+Client computes over what the presentation is for {{MOLE-MODERATOR}}. If that
+value is computed over a request, the proof does the work of a signature on it.
+Unlike other signatures, it involves no Client key that could link two requests.
+A Client that knows the origin's spending terms in advance can sign the request
 and present its Credential in the same message, without waiting for a challenge.
 
 With HTTP Message Signatures {{HTTPSIG}}, this works as follows:
 
-1. The Client selects the request components to cover and builds the signature
-   base. The signature parameters are part of the signature base. They include
-   the creation and expiry times, and identify the Moderator key and context
-   that the proof is made under.
-2. The Client computes the challenge digest from the signature base, creates the
-   MOLE proof with it, and sends the proof as the signature value.
-3. The origin rebuilds the signature base from the request it received, checks
-   the covered components and expiry time, and computes the same digest.
-4. The Moderator verifies the proof against that digest and the spending terms,
-   and atomically records its nullifier. A proof whose nullifier is already
-   recorded is rejected, so a copied request is not accepted twice.
+1. The Client selects the request components to cover and computes the
+   presentation binding over them, as described in {{pace-binding}}.
+2. The Client creates the MOLE proof with this presentation binding, and sends
+   the proof as the signature value.
+3. The origin computes the presentation binding from the request it received,
+   and checks the covered components and expiry time.
+4. The Moderator verifies the proof against the origin's presentation binding
+   and the spending terms, and atomically records its nullifier. A proof whose
+   nullifier is already recorded is rejected, so a copied request is not
+   accepted twice.
 5. For a Credential, the Client obtains the Update once the refund is decided.
 
 If the origin and Moderator are separate, the origin can forward the proof and
-the digest in step 4 without revealing the request. A signed request looks like
-the following, where `c` is the label of the Client's signature:
+the presentation binding in step 4 without revealing the request. A signed
+request looks like the following, where `c` is the label of the Client's
+signature:
 
 ~~~
 GET /public/data HTTP/1.1
 Host: origin.example
 Signature-Input: c=("@method" "@target-uri") \
-  ;created=1794800000;expires=1794800300 \
+  ;created=1794800000;expires=1794800300;nonce="<random>" \
   ;keyid="<moderator-key-and-context>";tag="<mole-tag>"
 Signature: c=:<mole-proof>:
 ~~~
 {: #fig-mole-signed title="A request signed with MOLE alone"}
 
-A request with content also needs to cover `Content-Digest` {{DIGEST}}. Since
-the proof is not in the `Authorization` field, the request can also carry an
-access token there, and the Client can cover it.
+Since the proof is not in the `Authorization` field, the request can also carry
+an access token there, and the Client can cover it.
 
 Either MOLE object can sign:
 
@@ -714,6 +713,49 @@ A MOLE-signed request is not a Web Bot Auth signature as currently specified.
 {{WBA-HTTPSIG}} requires each signer to identify itself with `Signature-Agent`
 and a key thumbprint, and places anonymous authentication out of scope. A
 separate profile and `tag` value are needed.
+
+### Presentation binding for HTTP requests {#pace-binding}
+
+{{MOLE-MODERATOR}} leaves the contents of a presentation binding to the
+application. This section defines them for an HTTP request. The Client and the
+origin each compute:
+
+~~~
+presentation_binding = SHA-256(
+    "PACE-HTTP-Request-v1" || 0x00 || signature_base)
+~~~
+
+Here `signature_base` is the signature base of the Client's signature, as
+defined in {{Section 2.5 of HTTPSIG}}, and the label is fixed ASCII bytes. The
+signature base ends with the signature parameters, so the presentation binding
+covers them too. It does not include the MOLE proof.
+
+The Client covers at least:
+
+- `@method` and `@target-uri`.
+- `Content-Digest` {{DIGEST}}, if the request has content. The origin checks it
+  against the content that it received.
+- Any other field that the origin's decision depends on, such as
+  `Authorization`.
+- The `Signature-Agent` member of the platform, if the Client binds its proof to
+  a platform signature ({{mole-binding}}).
+
+The signature parameters include `created`, `expires`, `keyid`, `tag`, and
+`nonce`. The `keyid` identifies the Moderator key and context that the proof is
+made under, not the Client. The `nonce` contains at least 128 random bits that
+the Client generates for this request. The origin sees it, but does not pass it
+to the Moderator. Without it, a separate Moderator could hash requests for
+well-known pages and find out which one the Client asked for.
+
+The origin rejects a request that does not cover these components or lacks one
+of these parameters. It computes the presentation binding from the request
+itself, and does not use a value that it was sent.
+
+{{MOLE-MODERATOR}} defines how the presentation binding enters a proof. For a
+Credential, the proof covers it together with the spend context. If the request
+answers a spend challenge, this is the spend context of that challenge. For an
+Endorsement, the proof covers it together with the redemption context, which
+stays the same across requests so that the limit on uses holds.
 
 ### Binding MOLE to a platform signature {#mole-binding}
 
@@ -747,7 +789,7 @@ Host: origin.example
 Signature-Agent: p="https://platform.example/keys"
 Signature-Input: \
   c=("@method" "@target-uri" "signature-agent";key="p") \
-    ;created=1794800000;expires=1794800300 \
+    ;created=1794800000;expires=1794800300;nonce="<random>" \
     ;keyid="<moderator-key-and-context>";tag="<mole-tag>", \
   p=("@method" "@target-uri" "signature-agent";key="p" \
     "signature";key="c" "signature-input";key="c") \
@@ -834,20 +876,24 @@ options apart:
 Which options to accept, and what access each one receives, is the origin's
 policy. Which of the accepted options to use is the Client's choice.
 
-[[OPEN ISSUE: MOLE-signed requests need the following, which the MOLE documents
-do not define yet: how the challenge digest is computed from a request,
-separately from other uses of the same proof; how a Client learns the spending
-terms without a challenge; a redemption context and limit for Endorsements that
-sign requests rather than obtain a Credential; how the origin submits a proof
-that arrived on a request to the Moderator; and the HTTP signature algorithm and
-`tag` names.]]
+[[OPEN ISSUE: the presentation binding is a proposed addition to
+{{MOLE-MODERATOR}}. MOLE-signed requests also need the following, which the MOLE
+documents do not define yet: how a Client learns the spending terms without a
+challenge, and what then authenticates them to the Moderator; how the origin
+submits a proof that arrived on a request to the Moderator; the redemption
+context and limit for Endorsements that sign requests rather than obtain a
+Credential; and a stated security property that a proof for one request cannot
+be turned into a proof for another.]]
+
+[[OPEN ISSUE: this document needs to define the HTTP signature algorithm and
+`tag` names, and how a request conveys the spend and the spend context.]]
 
 [[OPEN ISSUE: post-quantum proofs are large. A VOLE-IHAT presentation is about
-12.5 KB for 64 Anchors, and a VOLE-ACT spend is about 17 KB, before base64
-encoding. HTTP servers commonly limit request fields to between 8 and 16 KB
-({{MOLE-HTTP}}), and `GET` requests have no defined content. Sending the proof
-to a separate endpoint avoids the limit, but adds a round trip, and the proof
-then no longer signs the request it is for.]]
+12.5 KB for 64 Anchors ({{MOLE-ENDORSEMENT}}), and a VOLE-ACT spend is about 17
+KB ({{VOLE-ACT}}), before base64 encoding. HTTP servers commonly limit request
+fields to between 8 and 16 KB ({{MOLE-HTTP}}), and `GET` requests have no
+defined content. Sending the proof to a separate endpoint avoids the limit, but
+adds a round trip, and the proof then no longer signs the request it is for.]]
 
 # Moderating consumption {#processing-steps}
 
